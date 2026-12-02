@@ -14,23 +14,12 @@ extern "C" {
 #include <string.h>
 #include <errno.h>
 
-// for timespec support
-#include <stdint.h>
-#include <time.h>
-
 #define ARRARG_SUCESS           0
 #define ARRARG_HELP_PRINT       1
 #define ARRARG_INVALID_ARGUMENT 2
 #define ARRARG_MISSING_ARGUMENT 3
 
-#define NSEC_PER_SEC ((int64_t)1e9)
-static inline int64_t convertTimespecToNs(struct timespec* ts) {
-  return ts->tv_sec * 1e9 + ts->tv_nsec;
-}
-static inline void convertNsToTimespec(int64_t t, struct timespec* out) {
-  out->tv_sec = (t) / NSEC_PER_SEC;
-  out->tv_nsec = (t) % NSEC_PER_SEC;
-}
+// #define ARRARG_ALLOW_UNRECOGNIZED // allow unrecognized arguments, continue parsing
 
 #define ARRAYDELIMITER ","
 
@@ -67,8 +56,7 @@ typedef enum argumenttype_s {
   PARAM_FLOAT,
   PARAM_FLOAT_ARRAY,
   PARAM_DOUBLE,
-  PARAM_DOUBLE_ARRAY,
-  PARAM_TIMESPEC
+  PARAM_DOUBLE_ARRAY
 } ArgumentType;
 
 static inline int pcinternal_getStringArrayLength(char* stringifiedarray) {
@@ -107,8 +95,6 @@ static inline size_t pcinternal_getSizeOf(int type) {
   case PARAM_STRING_ARRAY:
   case PARAM_STRING:
     return sizeof(DummyArray);
-  case PARAM_TIMESPEC:
-    return sizeof(struct timespec);
   default:
     printf("using unsupported type %d\n", type);
     exit(EINVAL);
@@ -167,6 +153,10 @@ static inline void processArguments(Argument *arguments, int argc, char *argv[])
     }
     argument = arguments;
     while (argument->longname != NULL) {
+      if (argv[i][0] != '-') {
+        fprintf(stderr, "Warning: positional arguments are not supported, use \"-\" or \"--\" to pass parameters\n");
+        break;
+      }
       bool matchshort =
           ((argument->shortname != NULL && strlen(argument->shortname) != 0) &&
            (strncmp(argument->shortname, argv[i] + 1,
@@ -273,14 +263,6 @@ static inline void processArguments(Argument *arguments, int argc, char *argv[])
           free(strcopy);
           break;
         }
-        case PARAM_TIMESPEC:
-        {
-          long val = atol(argv[i] + argoffset); // parse long int and convert to timespec
-          if (val > 0) {
-            convertNsToTimespec(val, ((struct timespec*)argument->parameter));
-          }
-          break;
-        }
         default:
           printArgumentHelp(arguments);
           printf("using unsupported type for argument %s\n", argument->longname);
@@ -293,9 +275,13 @@ static inline void processArguments(Argument *arguments, int argc, char *argv[])
       argument++;
     }
     if (!recognizedarg) {
+#ifdef ARRARG_ALLOW_UNRECOGNIZED
+      fprintf(stderr, "Warning: unregconized argument[%d]: %s\n", i, argv[i]);
+#else
       printArgumentHelp(arguments);
-      printf("unregconized argument[%d]: %s\n", i, argv[i]);
+      fprintf(stderr, "Error: unregconized argument[%d]: %s\n", i, argv[i]);
       exit(EINVAL);
+#endif
     }
   }
   if (showhelp) {
@@ -317,9 +303,6 @@ static inline void printArguments(Argument *arguments) {
       break;
     case PARAM_LONG:
       printf("  --%s %ld\n", argument->longname, *((long*)argument->parameter));
-      break;
-    case PARAM_TIMESPEC:
-      printf("  --%s %ld\n", argument->longname, convertTimespecToNs((struct timespec*)argument->parameter));
       break;
     case PARAM_FLOAT:
       printf("  --%s %f\n", argument->longname, *((float*)argument->parameter));
@@ -379,7 +362,6 @@ static inline void printArguments(Argument *arguments) {
       valuewritesize = snprintf(valuebuffer, valuebuffersize, "%d", *((int*)argument->parameter));
       break;
     case PARAM_LONG:
-    case PARAM_TIMESPEC:
       valuewritesize = snprintf(valuebuffer, valuebuffersize, "%ld", *((long*)argument->parameter));
       break;
     case PARAM_FLOAT:
